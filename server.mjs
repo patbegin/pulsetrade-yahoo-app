@@ -117,6 +117,8 @@ async function fetchYahooChart(symbol, tf) {
   return payload;
 }
 
+import { POST as backtestAiPost } from './api/backtest-ai.js';
+
 function sendJson(res, status, obj) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(obj));
@@ -127,6 +129,21 @@ const server = http.createServer(async (req, res) => {
 
   if (urlObj.pathname === '/api/health') {
     return sendJson(res, 200, { ok: true, service: 'pulsetrade-yahoo-proxy' });
+  }
+
+  if (urlObj.pathname === '/api/backtest-ai' && req.method === 'POST') {
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const rawBody = Buffer.concat(chunks).toString('utf-8');
+    const webReq = new Request(urlObj.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: rawBody,
+    });
+    const webRes = await backtestAiPost(webReq);
+    const text = await webRes.text();
+    res.writeHead(webRes.status, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(text);
   }
 
   if (urlObj.pathname === '/api/chart') {

@@ -1,6 +1,7 @@
 import {
   calcSMA, calcEMA, calcBollinger, calcVWAP, calcRSI, calcMACD, calcATR, evaluateSignals
 } from './indicators.js';
+import { parseNaturalLanguageRule, runBacktest } from './backtest.js';
 
 const WATCHLIST = [
   { symbol: 'AAPL',     name: 'Apple Inc.',      base: 238.4,  vol: 0.013, dec: 2 },
@@ -53,6 +54,7 @@ const state = {
   orderSide: 'buy',
   quotes: {},
   account: { cash: 100000, positions: {}, orders: [] },
+  backtest: { symbol: null, timeframe: null, result: null },
 };
 
 function decimalsFor(sym) {
@@ -351,6 +353,38 @@ function drawChart() {
       ctx.stroke();
     }
   }
+  // Backtest Buy / Sell Trade Markers on Chart
+  if (
+    state.backtest.result &&
+    state.backtest.symbol === state.symbol &&
+    state.backtest.timeframe === state.timeframe
+  ) {
+    for (const tr of state.backtest.result.trades) {
+      if (tr.entryIdx >= first && tr.entryIdx <= last) {
+        const bx = indexToX(tr.entryIdx);
+        const by = priceToY(candles[tr.entryIdx].l, layout.mainRect, minP, maxP) + 12;
+        ctx.fillStyle = C.up;
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 7);
+        ctx.lineTo(bx - 5, by + 3);
+        ctx.lineTo(bx + 5, by + 3);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (tr.exitIdx >= first && tr.exitIdx <= last) {
+        const sx = indexToX(tr.exitIdx);
+        const sy = priceToY(candles[tr.exitIdx].h, layout.mainRect, minP, maxP) - 12;
+        ctx.fillStyle = C.down;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy + 7);
+        ctx.lineTo(sx - 5, sy - 3);
+        ctx.lineTo(sx + 5, sy - 3);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
+
   ctx.restore();
 
   // RSI Pane
@@ -552,11 +586,183 @@ document.getElementById('resetZoomBtn').addEventListener('click', () => {
   drawChart();
 });
 
-document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('.tab-btn').forEach(x => x.classList.toggle('active', x === b));
+function openTab(tabName) {
+  document.querySelectorAll('.tab-btn').forEach(x => x.classList.toggle('active', x.dataset.tab === tabName));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
-  document.getElementById('tab-' + b.dataset.tab).classList.remove('hidden');
-}));
+  const panel = document.getElementById('tab-' + tabName);
+  if (panel) panel.classList.remove('hidden');
+}
+
+document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => openTab(b.dataset.tab)));
+document.getElementById('openBacktestBtn').addEventListener('click', () => {
+  document.getElementById('btTicker').value = state.symbol;
+  openTab('backtest');
+  document.getElementById('btPrompt').focus();
+});
+
+document.querySelectorAll('.chip[data-preset]').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.getElementById('btPrompt').value = chip.dataset.preset;
+  });
+});
+
+function drawEquityCurve(curve, initialCapital) {
+  const eqCanvas = document.getElementById('btEquityCanvas');
+  if (!eqCanvas || !curve.length) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(240, eqCanvas.clientWidth || 280);
+  const h = 110;
+  eqCanvas.width = Math.floor(w * dpr);
+  eqCanvas.height = Math.floor(h * dpr);
+  const ectx = eqCanvas.getContext('2d');
+  ectx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const C = themeColors();
+  ectx.clearRect(0, 0, w, h);
+
+  const vals = curve.map(p => p.equity);
+  const minV = Math.min(initialCapital, ...vals);
+  const maxV = Math.max(initialCapital, ...vals);
+  const span = (maxV - minV) || 1;
+  const pad = 10;
+  const toY = v => h - pad - ((v - minV) / span) * (h - pad * 2);
+
+  // Baseline for initial capital
+  const yBase = toY(initialCapital);
+  ectx.strokeStyle = C.border;
+  ectx.setLineDash([3, 3]);
+  ectx.beginPath(); ectx.moveTo(0, yBase); ectx.lineTo(w, yBase); ectx.stroke();
+  ectx.setLineDash([]);
+
+  const isProfit = vals[vals.length - 1] >= initialCapital;
+  const col = isProfit ? C.up : C.down;
+  ectx.beginPath();
+  for (let i = 0; i < vals.length; i++) {
+    const x = (i / Math.max(1, vals.length - 1)) * w;
+    const y = toY(vals[i]);
+    if (i === 0) ectx.moveTo(x, y); else ectx.lineTo(x, y);
+  }
+  ectx.strokeStyle = col;
+  ectx.lineWidth = 1.8;
+  ectx.stroke();
+
+  ectx.lineTo(w, h); ectx.lineTo(0, h); ectx.closePath();
+  ectx.fillStyle = col;
+  ectx.globalAlpha = 0.14;
+  ectx.fill();
+  ectx.globalAlpha = 1;
+}
+
+function renderBacktestResults(res, engineLabel) {
+  const wrap = document.getElementById('btResultsWrap');
+  wrap.classList.remove('hidden');
+
+  document.getElementById('btRuleName').textContent = res.rule.name || 'Trading Strategy';
+  const srcBadge = document.getElementById('btRuleSource');
+  srcBadge.textContent = engineLabel;
+  srcBadge.className = `badge mono ${engineLabel.startsWith('AI') ? 'up' : 'muted'}`;
+  document.getElementById('btRuleSummary').textContent = res.rule.summary || '';
+  document.getElementById('btAiNotes').textContent = res.rule.aiNotes || '';
+
+  const m = res.metrics;
+  const fmtPct = v => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
+  const metricItems = [
+    ['Total Return', fmtPct(m.totalReturnPct), m.totalReturnPct >= 0 ? 'up' : 'down'],
+    ['Buy & Hold', fmtPct(m.buyHoldReturnPct), m.buyHoldReturnPct >= 0 ? 'up' : 'down'],
+    ['Final Equity', '$' + m.finalEquity.toLocaleString('en-US', { maximumFractionDigits: 0 }), ''],
+    ['Win Rate', `${m.winRatePct.toFixed(1)}% (${m.totalTrades})`, m.winRatePct >= 50 ? 'up' : ''],
+    ['Max Drawdown', `-${m.maxDrawdownPct.toFixed(2)}%`, 'down'],
+    ['Profit Factor', m.profitFactor.toFixed(2), m.profitFactor >= 1.2 ? 'up' : ''],
+  ];
+  document.getElementById('btMetricsGrid').innerHTML = metricItems.map(([k, v, cls]) => `
+    <div><div class="muted">${k}</div><div class="bold ${cls}">${v}</div></div>
+  `).join('');
+
+  drawEquityCurve(res.equityCurve, m.initialCapital);
+  document.getElementById('btReview').textContent = res.review;
+
+  document.getElementById('btTradeCount').textContent = `${res.trades.length} trades`;
+  const list = document.getElementById('btTradesList');
+  if (!res.trades.length) {
+    list.innerHTML = '<div class="muted">No trades triggered on this period.</div>';
+  } else {
+    list.innerHTML = res.trades.slice().reverse().slice(0, 50).map(t => {
+      const d1 = new Date(t.entryTime * 1000).toLocaleDateString('en-US', { year: '2-digit', month: 'short', day: 'numeric' });
+      const d2 = new Date(t.exitTime * 1000).toLocaleDateString('en-US', { year: '2-digit', month: 'short', day: 'numeric' });
+      const isUp = t.pnl >= 0;
+      return `
+        <div class="trade-row mono">
+          <div>
+            <div>${d1} → ${d2}</div>
+            <div class="muted">${fmtPrice(t.entryPrice)} → ${fmtPrice(t.exitPrice)} · ${t.reason}</div>
+          </div>
+          <div class="bold ${isUp ? 'up' : 'down'}" style="text-align:right">
+            <div>${isUp ? '+' : ''}${t.pnlPct.toFixed(1)}%</div>
+            <div>${isUp ? '+' : ''}$${t.pnl.toFixed(0)}</div>
+          </div>
+        </div>`;
+    }).join('');
+  }
+}
+
+document.getElementById('backtestForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const sym = (document.getElementById('btTicker').value || state.symbol).trim().toUpperCase();
+  const tf = document.getElementById('btPeriod').value;
+  const capital = Number(document.getElementById('btCapital').value) || 10000;
+  const prompt = document.getElementById('btPrompt').value.trim();
+  const statusEl = document.getElementById('btStatus');
+  const engineBadge = document.getElementById('btEngineBadge');
+
+  if (!prompt) {
+    statusEl.textContent = 'Please describe a trading rule in plain language.';
+    return;
+  }
+
+  statusEl.textContent = `Loading ${sym} (${tf}) & converting rule...`;
+  engineBadge.textContent = 'Running...';
+
+  if (state.symbol !== sym || state.timeframe !== tf || !state.candles.length) {
+    await loadMarketData(sym, tf);
+  }
+
+  let rule;
+  let engineLabel = 'Built-in Parser';
+  try {
+    const resp = await fetch('/api/backtest-ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, symbol: sym, timeframe: tf, initialCapital: capital }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.rule) throw new Error(data.error || 'Parser error');
+    rule = data.rule;
+    engineLabel = data.engine === 'ai' ? `AI · ${data.model || 'LLM'}` : 'Built-in Parser';
+  } catch {
+    rule = parseNaturalLanguageRule(prompt, capital);
+    engineLabel = 'Local Parser';
+  }
+
+  const res = runBacktest(state.candles, rule, { initialCapital: capital });
+  if (res.error) {
+    statusEl.textContent = res.error;
+    engineBadge.textContent = 'Error';
+    return;
+  }
+
+  state.backtest = { symbol: state.symbol, timeframe: state.timeframe, result: res };
+  engineBadge.textContent = engineLabel;
+  statusEl.textContent = `Backtest complete (${state.candles.length} bars, ${res.trades.length} trades). Markers plotted on chart.`;
+  renderBacktestResults(res, engineLabel);
+  drawChart();
+});
+
+document.getElementById('clearBacktestBtn').addEventListener('click', () => {
+  state.backtest = { symbol: null, timeframe: null, result: null };
+  document.getElementById('btResultsWrap').classList.add('hidden');
+  document.getElementById('btStatus').textContent = 'Backtest markers cleared.';
+  drawChart();
+});
 
 document.getElementById('sideBuyBtn').addEventListener('click', () => { state.orderSide = 'buy'; document.getElementById('sideBuyBtn').classList.add('active'); document.getElementById('sideSellBtn').classList.remove('active'); renderAccount(); });
 document.getElementById('sideSellBtn').addEventListener('click', () => { state.orderSide = 'sell'; document.getElementById('sideSellBtn').classList.add('active'); document.getElementById('sideBuyBtn').classList.remove('active'); renderAccount(); });
