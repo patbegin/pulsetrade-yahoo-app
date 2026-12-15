@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="PulseTrade multi-timeframe trading software with technical indicators based on TradingView and Yahoo Finance." />
+  <title>PulseTrade — Multi-Timeframe Trading &amp; Technical Analysis</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-group">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1>PulseTrade</h1>
+      </div>
+      <div class="divider"></div>
+      <form id="tickerForm" class="ticker-form">
+        <input id="tickerInput" type="text" value="AAPL" maxlength="14" aria-label="Ticker symbol" placeholder="Symbol (e.g. AAPL, BTC-USD)" />
+        <button type="submit" class="btn btn-subtle">Load</button>
+      </form>
+      <div class="price-readout">
+        <span id="headerPrice" class="mono price-big">--</span>
+        <span id="headerChange" class="mono badge">--</span>
+      </div>
+    </div>
+
+    <div class="topbar-group">
+      <div id="timeframeBar" class="segmented" role="group" aria-label="Timeframe"></div>
+      <select id="chartTypeSelect" class="select" aria-label="Chart Type">
+        <option value="candles">Candles</option>
+        <option value="hollow">Hollow</option>
+        <option value="area">Area</option>
+        <option value="line">Line</option>
+      </select>
+      <button id="indicatorsBtn" type="button" class="btn btn-subtle">
+        Indicators <span id="indicatorCountBadge" class="pill">5</span>
+      </button>
+    </div>
+
+    <div class="topbar-group">
+      <div class="segmented" role="group" aria-label="Drawing tools">
+        <button type="button" data-tool="crosshair" class="tool-btn active">Crosshair</button>
+        <button type="button" data-tool="trendline" class="tool-btn">Trend</button>
+        <button type="button" data-tool="hline" class="tool-btn">H-Line</button>
+        <button type="button" id="clearDrawingsBtn" class="tool-btn danger-text">Clear</button>
+      </div>
+      <button id="zoomOutBtn" type="button" class="btn btn-subtle mono">-</button>
+      <button id="zoomInBtn" type="button" class="btn btn-subtle mono">+</button>
+      <button id="resetZoomBtn" type="button" class="btn btn-subtle">Reset</button>
+      <button id="themeToggleBtn" type="button" class="btn btn-subtle">Theme</button>
+    </div>
+  </header>
+
+  <div id="indicatorsModal" class="modal hidden" role="dialog" aria-label="Technical Indicators">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Technical Indicators</h2>
+        <button id="closeIndicatorsBtn" type="button" class="btn btn-subtle">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="section-label">Overlays</div>
+        <label class="ind-row">
+          <span><input type="checkbox" id="ind-sma" checked /> SMA</span>
+          <span class="ind-param">Period <input type="number" id="param-sma" value="20" min="2" max="200" /></span>
+        </label>
+        <label class="ind-row">
+          <span><input type="checkbox" id="ind-ema" checked /> EMA</span>
+          <span class="ind-param">Period <input type="number" id="param-ema" value="50" min="2" max="200" /></span>
+        </label>
+        <label class="ind-row">
+          <span><input type="checkbox" id="ind-bb" /> Bollinger Bands</span>
+          <span class="ind-param">
+            <input type="number" id="param-bb-period" value="20" min="5" max="100" />
+            σ <input type="number" id="param-bb-mult" value="2" min="1" max="4" step="0.5" />
+          </span>
+        </label>
+        <label class="ind-row">
+          <span><input type="checkbox" id="ind-vwap" /> VWAP</span>
+          <span class="muted">Session</span>
+        </label>
+
+        <div class="section-label">Oscillators &amp; Volume</div>
+        <label class="ind-row">
+          <span><input type="checkbox" id="ind-vol" checked /> Volume Histogram</span>
+          <span class="muted">Overlay</span>
+        </label>
+        <label class="ind-row">
+          <span><input type="checkbox" id="ind-rsi" checked /> RSI</span>
+          <span class="ind-param">Period <input type="number" id="param-rsi" value="14" min="2" max="50" /></span>
+        </label>
+        <label class="ind-row">
+          <span><input type="checkbox" id="ind-macd" checked /> MACD (12, 26, 9)</span>
+          <span class="muted">Lower Pane</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <main class="workspace">
+    <section class="chart-section">
+      <div class="hud mono">
+        <strong id="hudSymbol">--</strong>
+        <span>O <strong id="hudO">--</strong></span>
+        <span>H <strong id="hudH">--</strong></span>
+        <span>L <strong id="hudL">--</strong></span>
+        <span>C <strong id="hudC">--</strong></span>
+        <span>Vol <strong id="hudV">--</strong></span>
+        <span id="hudIndicators" class="hud-ind"></span>
+      </div>
+      <div id="chartWrapper" class="chart-wrapper">
+        <canvas id="mainCanvas"></canvas>
+      </div>
+      <div class="statusbar">
+        <span id="dataSourceBadge">Connecting to Yahoo Finance...</span>
+        <span>Drag to pan · Scroll to zoom</span>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="tabs">
+        <button type="button" data-tab="watchlist" class="tab-btn active">Watchlist</button>
+        <button type="button" data-tab="trade" class="tab-btn">Trade</button>
+        <button type="button" data-tab="signals" class="tab-btn">Technicals</button>
+      </div>
+
+      <div id="tab-watchlist" class="tab-panel">
+        <div id="watchlistRows" class="watchlist"></div>
+      </div>
+
+      <div id="tab-trade" class="tab-panel hidden">
+        <div class="card-box account-grid">
+          <div><div class="muted">Cash</div><div id="accCash" class="mono bold">$100,000.00</div></div>
+          <div><div class="muted">Equity</div><div id="accEquity" class="mono bold">$100,000.00</div></div>
+          <div class="span-2 row-between border-top">
+            <span class="muted">Unrealized P&amp;L</span>
+            <span id="accPnl" class="mono bold">$0.00 (0.00%)</span>
+          </div>
+        </div>
+
+        <div class="card-box order-form">
+          <div class="grid-2">
+            <button id="sideBuyBtn" type="button" class="btn side-buy active">Buy / Long</button>
+            <button id="sideSellBtn" type="button" class="btn side-sell">Sell / Short</button>
+          </div>
+          <div class="grid-2">
+            <label class="field">
+              <span class="muted">Type</span>
+              <select id="orderType" class="select full">
+                <option value="market">Market</option>
+                <option value="limit">Limit</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="muted">Quantity</span>
+              <input id="orderQty" type="number" min="0.01" step="1" value="10" class="input mono full" />
+            </label>
+          </div>
+          <label id="limitPriceWrap" class="field hidden">
+            <span class="muted">Limit Price</span>
+            <input id="limitPriceInput" type="number" step="0.01" class="input mono full" />
+          </label>
+          <div class="row-between muted">
+            <span>Est. Value</span>
+            <span id="estOrderVal" class="mono bold">--</span>
+          </div>
+          <button id="placeOrderBtn" type="button" class="btn btn-submit full">Buy AAPL</button>
+          <div id="orderFeedback" class="feedback"></div>
+        </div>
+
+        <div class="panel-heading">Open Positions (<span id="posCount">0</span>)</div>
+        <div id="positionsList" class="stack"></div>
+
+        <div class="panel-heading">Recent Orders</div>
+        <div id="ordersList" class="stack"></div>
+      </div>
+
+      <div id="tab-signals" class="tab-panel hidden">
+        <div class="card-box">
+          <div class="row-between">
+            <strong>Technical Summary</strong>
+            <span id="sigTimeframeBadge" class="mono muted">1D</span>
+          </div>
+          <div id="sigOverallBadge" class="signal-banner">--</div>
+          <div class="grid-3 mono center">
+            <div class="mini-stat"><span class="muted">Sell</span><strong id="sigSellCount" class="down">0</strong></div>
+            <div class="mini-stat"><span class="muted">Neutral</span><strong id="sigNeutralCount">0</strong></div>
+            <div class="mini-stat"><span class="muted">Buy</span><strong id="sigBuyCount" class="up">0</strong></div>
+          </div>
+        </div>
+        <div class="card-box">
+          <div class="panel-heading" style="margin-top:0">Indicator Breakdown</div>
+          <div id="sigBreakdown" class="breakdown"></div>
+        </div>
+        <div class="card-box">
+          <div class="panel-heading" style="margin-top:0">Key Stats</div>
+          <div id="keyStatsGrid" class="stats-grid mono"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

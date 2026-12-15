@@ -1,0 +1,13 @@
+{
+  "name": "pulsetrade-yahoo-app",
+  "version": "1.0.0",
+  "description": "Multi-timeframe trading web application with a zero-dependency Node.js Yahoo Finance Chart API proxy and technical indicators.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/indicators.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
