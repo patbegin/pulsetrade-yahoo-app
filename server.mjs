@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PORT = Number(process.env.PORT) || 3000;
 
-// Map UI timeframes to Yahoo Finance v8 chart API interval & range
+// Map UI timeframes to Yahoo Finance v8 chart API interval & range/period
 const TIMEFRAME_MAP = {
   '1m':  { interval: '1m',  range: '1d'  },
   '5m':  { interval: '5m',  range: '5d'  },
@@ -16,6 +16,10 @@ const TIMEFRAME_MAP = {
   '4H':  { interval: '60m', range: '3mo', aggregate: 4 },
   '1D':  { interval: '1d',  range: '1y'  },
   '1W':  { interval: '1wk', range: '5y'  },
+  '1M':  { interval: '1mo', years: 10    },
+  '10Y': { interval: '1wk', years: 10    },
+  '20Y': { interval: '1mo', years: 20    },
+  '50Y': { interval: '1mo', years: 50    },
 };
 
 const MIME_TYPES = {
@@ -55,7 +59,15 @@ async function fetchYahooChart(symbol, tf) {
     return hit.data;
   }
 
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${cfg.interval}&range=${cfg.range}&includePrePost=false`;
+  let query;
+  if (cfg.years) {
+    const period2 = Math.floor(Date.now() / 1000);
+    const period1 = Math.floor(period2 - cfg.years * 365.25 * 86400);
+    query = `interval=${cfg.interval}&period1=${period1}&period2=${period2}&includePrePost=false`;
+  } else {
+    query = `interval=${cfg.interval}&range=${cfg.range}&includePrePost=false`;
+  }
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${query}`;
   const resp = await fetch(url, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36',

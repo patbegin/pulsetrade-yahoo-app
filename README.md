@@ -4,7 +4,7 @@ A lightweight, zero-dependency trading and technical analysis web application in
 
 ## Features
 - **Live Yahoo Finance v8 Chart API Proxy** (`server.mjs`) with automatic caching and seamless simulated fallback when offline.
-- **Multi-Timeframe Charts**: `1m`, `5m`, `15m`, `1H`, `4H`, `1D`, `1W` with Candles, Hollow Candles, Area, and Line styles.
+- **Multi-Timeframe Charts**: `1m`, `5m`, `15m`, `1H`, `4H`, `1D`, `1W`, `1M`, `10Y`, `20Y`, and `50Y` with Candles, Hollow Candles, Area, and Line styles.
 - **Technical Indicators** (`public/indicators.js`):
   - **Overlays**: SMA (configurable), EMA (configurable), Bollinger Bands (period & σ), VWAP
   - **Oscillators & Volume**: Volume Histogram, RSI (configurable period, 30/70 bands), MACD (12, 26, 9)

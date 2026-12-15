@@ -14,13 +14,17 @@ const WATCHLIST = [
 ];
 
 const TIMEFRAMES = [
-  { id: '1m',  sec: 60,     scale: 0.14 },
-  { id: '5m',  sec: 300,    scale: 0.24 },
-  { id: '15m', sec: 900,    scale: 0.36 },
-  { id: '1H',  sec: 3600,   scale: 0.55 },
-  { id: '4H',  sec: 14400,  scale: 0.80 },
-  { id: '1D',  sec: 86400,  scale: 1.00 },
-  { id: '1W',  sec: 604800, scale: 1.75 },
+  { id: '1m',  sec: 60,      scale: 0.14, bars: 200 },
+  { id: '5m',  sec: 300,     scale: 0.24, bars: 200 },
+  { id: '15m', sec: 900,     scale: 0.36, bars: 200 },
+  { id: '1H',  sec: 3600,    scale: 0.55, bars: 200 },
+  { id: '4H',  sec: 14400,   scale: 0.80, bars: 200 },
+  { id: '1D',  sec: 86400,   scale: 1.00, bars: 252 },
+  { id: '1W',  sec: 604800,  scale: 1.75, bars: 260 },
+  { id: '1M',  sec: 2629800, scale: 2.60, bars: 120 },
+  { id: '10Y', sec: 604800,  scale: 1.75, bars: 520 },
+  { id: '20Y', sec: 2629800, scale: 2.60, bars: 240 },
+  { id: '50Y', sec: 2629800, scale: 2.80, bars: 600 },
 ];
 
 const state = {
@@ -72,30 +76,42 @@ function fmtVol(v) {
 
 function fmtTime(sec, tfId) {
   const d = new Date(sec * 1000);
-  if (tfId === '1D' || tfId === '1W') return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (tfId === '50Y' || tfId === '20Y') {
+    return String(d.getFullYear());
+  }
+  if (tfId === '10Y' || tfId === '1M' || tfId === '1W') {
+    return d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+  }
+  if (tfId === '1D') return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-function generateFallbackCandles(symbol, tfId, count = 200) {
+function generateFallbackCandles(symbol, tfId) {
   const inst = WATCHLIST.find(x => x.symbol === symbol) || { base: 150, vol: 0.018 };
   const tf = TIMEFRAMES.find(x => x.id === tfId) || TIMEFRAMES[5];
+  const count = tf.bars || 200;
   let seed = 0;
   for (const ch of symbol + tfId) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
   const rng = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
 
   const now = Math.floor(Date.now() / 1000);
-  let price = inst.base * 0.94;
+  // Start lower for multi-decade series to reflect long-term compounding
+  const isLong = tfId === '10Y' || tfId === '20Y' || tfId === '50Y' || tfId === '1M';
+  let price = isLong ? inst.base * (tfId === '50Y' ? 0.04 : tfId === '20Y' ? 0.15 : 0.35) : inst.base * 0.94;
   const stepVol = inst.vol * tf.scale;
+  const drift = isLong ? (tfId === '50Y' ? 0.0065 : 0.004) : 0;
   const out = [];
   for (let i = 0; i < count; i++) {
     const o = price;
-    const ret = (rng() + rng() - 1) * stepVol * 1.4;
-    const c = Math.max(inst.base * 0.25, o * (1 + ret));
-    const h = Math.max(o, c) * (1 + rng() * stepVol * 0.6);
-    const l = Math.min(o, c) * (1 - rng() * stepVol * 0.6);
+    const ret = drift + (rng() + rng() - 1) * stepVol * 1.3;
+    const c = Math.max(inst.base * 0.005, o * (1 + ret));
+    const h = Math.max(o, c) * (1 + rng() * stepVol * 0.5);
+    const l = Math.min(o, c) * (1 - rng() * stepVol * 0.5);
     out.push({ t: now - (count - i) * tf.sec, o, h, l, c, v: Math.round((1e6 + rng() * 8e6)) });
     price = c;
   }
+  const ratio = inst.base / out[out.length - 1].c;
+  for (const bar of out) { bar.o *= ratio; bar.h *= ratio; bar.l *= ratio; bar.c *= ratio; }
   return out;
 }
 
@@ -128,7 +144,8 @@ async function loadMarketData(symbol, tf) {
   document.getElementById('limitPriceInput').value = last.c.toFixed(decimalsFor(state.symbol));
 
   recomputeIndicators();
-  state.view.visibleCount = Math.min(95, state.candles.length);
+  const isMultiYear = tf === '10Y' || tf === '20Y' || tf === '50Y' || tf === '1M';
+  state.view.visibleCount = isMultiYear ? state.candles.length : Math.min(95, state.candles.length);
   state.view.endIndex = state.candles.length - 1 + state.view.rightOffset;
 
   renderTimeframeBar();
@@ -528,7 +545,12 @@ document.querySelectorAll('.tool-btn[data-tool]').forEach(b => b.addEventListene
 document.getElementById('clearDrawingsBtn').addEventListener('click', () => { state.drawings[`${state.symbol}_${state.timeframe}`] = []; drawChart(); });
 document.getElementById('zoomInBtn').addEventListener('click', () => { state.view.visibleCount = Math.max(20, Math.round(state.view.visibleCount * 0.8)); drawChart(); });
 document.getElementById('zoomOutBtn').addEventListener('click', () => { state.view.visibleCount = Math.min(state.candles.length, Math.round(state.view.visibleCount * 1.25)); drawChart(); });
-document.getElementById('resetZoomBtn').addEventListener('click', () => { state.view.visibleCount = Math.min(95, state.candles.length); state.view.endIndex = state.candles.length - 1 + state.view.rightOffset; drawChart(); });
+document.getElementById('resetZoomBtn').addEventListener('click', () => {
+  const isMultiYear = ['1M', '10Y', '20Y', '50Y'].includes(state.timeframe);
+  state.view.visibleCount = isMultiYear ? state.candles.length : Math.min(95, state.candles.length);
+  state.view.endIndex = state.candles.length - 1 + state.view.rightOffset;
+  drawChart();
+});
 
 document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => {
   document.querySelectorAll('.tab-btn').forEach(x => x.classList.toggle('active', x === b));

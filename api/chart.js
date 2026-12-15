@@ -6,6 +6,10 @@ const TIMEFRAME_MAP = {
   '4H':  { interval: '60m', range: '3mo', aggregate: 4 },
   '1D':  { interval: '1d',  range: '1y'  },
   '1W':  { interval: '1wk', range: '5y'  },
+  '1M':  { interval: '1mo', years: 10    },
+  '10Y': { interval: '1wk', years: 10    },
+  '20Y': { interval: '1mo', years: 20    },
+  '50Y': { interval: '1mo', years: 50    },
 };
 
 function aggregateCandles(candles, groupSize) {
@@ -36,7 +40,15 @@ export async function GET(request) {
   }
 
   const cfg = TIMEFRAME_MAP[tf] || TIMEFRAME_MAP['1D'];
-  const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${cfg.interval}&range=${cfg.range}&includePrePost=false`;
+  let query;
+  if (cfg.years) {
+    const period2 = Math.floor(Date.now() / 1000);
+    const period1 = Math.floor(period2 - cfg.years * 365.25 * 86400);
+    query = `interval=${cfg.interval}&period1=${period1}&period2=${period2}&includePrePost=false`;
+  } else {
+    query = `interval=${cfg.interval}&range=${cfg.range}&includePrePost=false`;
+  }
+  const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${query}`;
 
   try {
     const resp = await fetch(yahooUrl, {
