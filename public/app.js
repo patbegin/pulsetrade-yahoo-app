@@ -76,32 +76,57 @@ function fmtVol(v) {
   return String(Math.round(v));
 }
 
+const INTERVAL_META = {
+  '1d':  { label: 'Daily',   sec: 86400,   scale: 1.00 },
+  '1wk': { label: 'Weekly',  sec: 604800,  scale: 1.75 },
+  '1mo': { label: 'Monthly', sec: 2629800, scale: 2.65 },
+  '60m': { label: '1H',      sec: 3600,    scale: 0.55 },
+  '15m': { label: '15m',     sec: 900,     scale: 0.36 },
+};
+const PERIOD_DAYS = { '5D': 5, '1M': 30, '1Y': 365, '2Y': 730, '5Y': 1826, '10Y': 3652, '20Y': 7305, '50Y': 18262 };
+
 function fmtTime(sec, tfId) {
   const d = new Date(sec * 1000);
-  if (tfId === '50Y' || tfId === '20Y') {
+  if (tfId === '50Y' || tfId === '20Y' || String(tfId).includes('50Y') || String(tfId).includes('20Y')) {
     return String(d.getFullYear());
   }
-  if (tfId === '10Y' || tfId === '1M' || tfId === '1W') {
+  if (tfId === '10Y' || tfId === '1M' || tfId === '1W' || String(tfId).includes('10Y') || String(tfId).includes('5Y') || String(tfId).includes('2Y')) {
     return d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
   }
-  if (tfId === '1D') return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (tfId === '1D' || String(tfId).includes('Daily') || String(tfId).includes('Weekly') || String(tfId).includes('Monthly')) {
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
   return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-function generateFallbackCandles(symbol, tfId) {
+function generateFallbackCandles(symbol, tfId, customOpts = null) {
   const inst = WATCHLIST.find(x => x.symbol === symbol) || { base: 150, vol: 0.018 };
   const tf = TIMEFRAMES.find(x => x.id === tfId) || TIMEFRAMES[5];
-  const count = tf.bars || 200;
+  let sec = tf.sec;
+  let scale = tf.scale;
+  let count = tf.bars || 200;
+  let isLong = tfId === '10Y' || tfId === '20Y' || tfId === '50Y' || tfId === '1M';
+  let years = tfId === '50Y' ? 50 : tfId === '20Y' ? 20 : tfId === '10Y' ? 10 : 1;
+
+  if (customOpts?.interval && customOpts?.period) {
+    const meta = INTERVAL_META[customOpts.interval] || INTERVAL_META['1d'];
+    sec = meta.sec;
+    scale = meta.scale;
+    const days = PERIOD_DAYS[customOpts.period] || 365;
+    const barsPerDay = customOpts.interval === '1d' ? (252 / 365) : customOpts.interval === '1wk' ? (52 / 365) : customOpts.interval === '1mo' ? (12 / 365) : (86400 / sec);
+    count = Math.max(30, Math.min(2600, Math.round(days * barsPerDay)));
+    years = days / 365;
+    isLong = years >= 2;
+  }
+
   let seed = 0;
   for (const ch of symbol + tfId) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
   const rng = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
 
   const now = Math.floor(Date.now() / 1000);
-  // Start lower for multi-decade series to reflect long-term compounding
-  const isLong = tfId === '10Y' || tfId === '20Y' || tfId === '50Y' || tfId === '1M';
-  let price = isLong ? inst.base * (tfId === '50Y' ? 0.04 : tfId === '20Y' ? 0.15 : 0.35) : inst.base * 0.94;
-  const stepVol = inst.vol * tf.scale;
-  const drift = isLong ? (tfId === '50Y' ? 0.0065 : 0.004) : 0;
+  let price = isLong ? inst.base * (years >= 40 ? 0.04 : years >= 15 ? 0.15 : years >= 5 ? 0.35 : 0.65) : inst.base * 0.94;
+  const stepVol = inst.vol * scale;
+  const drift = isLong ? (0.002 + Math.min(0.005, years * 0.0001)) : 0;
   const out = [];
   for (let i = 0; i < count; i++) {
     const o = price;
@@ -109,7 +134,7 @@ function generateFallbackCandles(symbol, tfId) {
     const c = Math.max(inst.base * 0.005, o * (1 + ret));
     const h = Math.max(o, c) * (1 + rng() * stepVol * 0.5);
     const l = Math.min(o, c) * (1 - rng() * stepVol * 0.5);
-    out.push({ t: now - (count - i) * tf.sec, o, h, l, c, v: Math.round((1e6 + rng() * 8e6)) });
+    out.push({ t: now - (count - i) * sec, o, h, l, c, v: Math.round((1e6 + rng() * 8e6)) });
     price = c;
   }
   const ratio = inst.base / out[out.length - 1].c;
@@ -117,15 +142,22 @@ function generateFallbackCandles(symbol, tfId) {
   return out;
 }
 
-async function loadMarketData(symbol, tf) {
+async function loadMarketData(symbol, tf, customOpts = null) {
   state.symbol = symbol.toUpperCase();
-  state.timeframe = tf;
+  const displayTf = customOpts?.interval && customOpts?.period
+    ? `${INTERVAL_META[customOpts.interval]?.label || customOpts.interval} (${customOpts.period})`
+    : tf;
+  state.timeframe = displayTf;
   document.getElementById('tickerInput').value = state.symbol;
   const badge = document.getElementById('dataSourceBadge');
-  badge.textContent = `Loading ${state.symbol} (${tf}) from Yahoo Finance...`;
+  badge.textContent = `Loading ${state.symbol} (${displayTf}) from Yahoo Finance...`;
+
+  const apiUrl = customOpts?.interval && customOpts?.period
+    ? `/api/chart?symbol=${encodeURIComponent(state.symbol)}&interval=${encodeURIComponent(customOpts.interval)}&period=${encodeURIComponent(customOpts.period)}`
+    : `/api/chart?symbol=${encodeURIComponent(state.symbol)}&tf=${encodeURIComponent(tf)}`;
 
   try {
-    const resp = await fetch(`/api/chart?symbol=${encodeURIComponent(state.symbol)}&tf=${encodeURIComponent(tf)}`);
+    const resp = await fetch(apiUrl);
     const data = await resp.json();
     if (!resp.ok || !data.candles || data.candles.length < 5) {
       throw new Error(data.error || 'Insufficient data');
@@ -133,12 +165,12 @@ async function loadMarketData(symbol, tf) {
     state.candles = data.candles;
     state.prevClose = data.previousClose || data.candles[data.candles.length - 2]?.c || data.candles[0].o;
     state.source = 'yahoo';
-    badge.textContent = `Live Yahoo Finance · ${data.exchange || 'Market'} · ${data.candles.length} bars`;
+    badge.textContent = `Live Yahoo Finance · ${data.exchange || 'Market'} · ${displayTf} · ${data.candles.length} bars`;
   } catch (err) {
-    state.candles = generateFallbackCandles(state.symbol, tf);
+    state.candles = generateFallbackCandles(state.symbol, displayTf, customOpts);
     state.prevClose = state.candles[state.candles.length - 2]?.c || state.candles[0].o;
     state.source = 'simulated';
-    badge.textContent = `Offline Fallback Model (${err.message}) · ${state.candles.length} bars`;
+    badge.textContent = `Offline Fallback Model (${err.message}) · ${displayTf} · ${state.candles.length} bars`;
   }
 
   const last = state.candles[state.candles.length - 1];
@@ -146,7 +178,7 @@ async function loadMarketData(symbol, tf) {
   document.getElementById('limitPriceInput').value = last.c.toFixed(decimalsFor(state.symbol));
 
   recomputeIndicators();
-  const isMultiYear = tf === '10Y' || tf === '20Y' || tf === '50Y' || tf === '1M';
+  const isMultiYear = Boolean(customOpts?.period) || tf === '10Y' || tf === '20Y' || tf === '50Y' || tf === '1M';
   state.view.visibleCount = isMultiYear ? state.candles.length : Math.min(95, state.candles.length);
   state.view.endIndex = state.candles.length - 1 + state.view.rightOffset;
 
@@ -708,7 +740,9 @@ function renderBacktestResults(res, engineLabel) {
 document.getElementById('backtestForm').addEventListener('submit', async e => {
   e.preventDefault();
   const sym = (document.getElementById('btTicker').value || state.symbol).trim().toUpperCase();
-  const tf = document.getElementById('btPeriod').value;
+  const interval = document.getElementById('btInterval').value;
+  const period = document.getElementById('btPeriod').value;
+  const tfLabel = `${INTERVAL_META[interval]?.label || interval} (${period})`;
   const capital = Number(document.getElementById('btCapital').value) || 10000;
   const prompt = document.getElementById('btPrompt').value.trim();
   const statusEl = document.getElementById('btStatus');
@@ -719,11 +753,11 @@ document.getElementById('backtestForm').addEventListener('submit', async e => {
     return;
   }
 
-  statusEl.textContent = `Loading ${sym} (${tf}) & converting rule...`;
+  statusEl.textContent = `Loading ${sym} · ${tfLabel} & converting rule...`;
   engineBadge.textContent = 'Running...';
 
-  if (state.symbol !== sym || state.timeframe !== tf || !state.candles.length) {
-    await loadMarketData(sym, tf);
+  if (state.symbol !== sym || state.timeframe !== tfLabel || !state.candles.length) {
+    await loadMarketData(sym, tfLabel, { interval, period });
   }
 
   let rule;
@@ -732,7 +766,7 @@ document.getElementById('backtestForm').addEventListener('submit', async e => {
     const resp = await fetch('/api/backtest-ai', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, symbol: sym, timeframe: tf, initialCapital: capital }),
+      body: JSON.stringify({ prompt, symbol: sym, timeframe: tfLabel, initialCapital: capital }),
     });
     const data = await resp.json();
     if (!resp.ok || !data.rule) throw new Error(data.error || 'Parser error');
@@ -752,7 +786,7 @@ document.getElementById('backtestForm').addEventListener('submit', async e => {
 
   state.backtest = { symbol: state.symbol, timeframe: state.timeframe, result: res };
   engineBadge.textContent = engineLabel;
-  statusEl.textContent = `Backtest complete (${state.candles.length} bars, ${res.trades.length} trades). Markers plotted on chart.`;
+  statusEl.textContent = `Backtest complete (${tfLabel}, ${state.candles.length} bars, ${res.trades.length} trades).`;
   renderBacktestResults(res, engineLabel);
   drawChart();
 });

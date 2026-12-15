@@ -214,24 +214,35 @@
               <input id="btTicker" type="text" value="AAPL" maxlength="14" class="input mono full" placeholder="AAPL, ^GSPC..." />
             </label>
             <label class="field">
-              <span class="muted">Period</span>
-              <select id="btPeriod" class="select full">
-                <option value="1D">1D (1Y daily)</option>
-                <option value="1W">1W (5Y weekly)</option>
-                <option value="1M">1M (10Y monthly)</option>
-                <option value="10Y" selected>10Y (10Y weekly)</option>
-                <option value="20Y">20Y (20Y monthly)</option>
-                <option value="50Y">50Y (50Y monthly)</option>
-                <option value="4H">4H (3M 4-hour)</option>
-                <option value="1H">1H (1M hourly)</option>
-                <option value="15m">15m (5D 15-min)</option>
+              <span class="muted">Timeframe</span>
+              <select id="btInterval" class="select full">
+                <option value="1d" selected>Daily</option>
+                <option value="1wk">Weekly</option>
+                <option value="1mo">Monthly</option>
+                <option value="60m">1 Hour</option>
+                <option value="15m">15 Min</option>
               </select>
             </label>
           </div>
-          <label class="field">
-            <span class="muted">Initial Capital ($)</span>
-            <input id="btCapital" type="number" min="100" step="500" value="10000" class="input mono full" />
-          </label>
+          <div class="grid-2">
+            <label class="field">
+              <span class="muted">Period</span>
+              <select id="btPeriod" class="select full">
+                <option value="1Y">1 Year</option>
+                <option value="2Y">2 Years</option>
+                <option value="5Y" selected>5 Years</option>
+                <option value="10Y">10 Years</option>
+                <option value="20Y">20 Years</option>
+                <option value="50Y">50 Years</option>
+                <option value="1M">1 Month</option>
+                <option value="5D">5 Days</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="muted">Capital ($)</span>
+              <input id="btCapital" type="number" min="100" step="500" value="10000" class="input mono full" />
+            </label>
+          </div>
           <label class="field">
             <span class="muted">Trading Rule (plain language)</span>
             <textarea id="btPrompt" rows="3" class="textarea full" placeholder="e.g. Buy when RSI is below 30 and sell when RSI is above 70 with 8% stop loss">Buy when RSI is below 30 and sell when RSI is above 70 with 8% stop loss</textarea>

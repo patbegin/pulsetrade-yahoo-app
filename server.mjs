@@ -117,6 +117,7 @@ async function fetchYahooChart(symbol, tf) {
   return payload;
 }
 
+import { GET as chartApiGet } from './api/chart.js';
 import { POST as backtestAiPost } from './api/backtest-ai.js';
 
 function sendJson(res, status, obj) {
@@ -147,22 +148,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (urlObj.pathname === '/api/chart') {
-    const symbol = (urlObj.searchParams.get('symbol') || 'AAPL').trim().toUpperCase();
-    const tf = urlObj.searchParams.get('tf') || '1D';
-    if (!/^[A-Z0-9.\-^=]{1,16}$/.test(symbol)) {
-      return sendJson(res, 400, { error: 'Invalid ticker symbol' });
-    }
-    try {
-      const data = await fetchYahooChart(symbol, tf);
-      return sendJson(res, 200, data);
-    } catch (err) {
-      return sendJson(res, 502, {
-        error: err.message || 'Failed to fetch Yahoo Finance data',
-        fallback: true,
-        symbol,
-        timeframe: tf,
-      });
-    }
+    const webReq = new Request(urlObj.toString(), { method: 'GET' });
+    const webRes = await chartApiGet(webReq);
+    const text = await webRes.text();
+    res.writeHead(webRes.status, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(text);
   }
 
   // Static files from public/

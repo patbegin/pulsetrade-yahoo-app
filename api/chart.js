@@ -12,6 +12,20 @@ const TIMEFRAME_MAP = {
   '50Y': { interval: '1mo', years: 50    },
 };
 
+const VALID_INTERVALS = new Set(['1m', '5m', '15m', '60m', '1d', '1wk', '1mo']);
+const PERIOD_DAYS = {
+  '5D': 5,
+  '1M': 30,
+  '3M': 90,
+  '6M': 180,
+  '1Y': 365,
+  '2Y': 730,
+  '5Y': 1826,
+  '10Y': 3652,
+  '20Y': 7305,
+  '50Y': 18262,
+};
+
 function aggregateCandles(candles, groupSize) {
   if (!groupSize || groupSize <= 1) return candles;
   const out = [];
@@ -34,6 +48,8 @@ export async function GET(request) {
   const url = new URL(request.url);
   const symbol = (url.searchParams.get('symbol') || 'AAPL').trim().toUpperCase();
   const tf = url.searchParams.get('tf') || '1D';
+  const reqInterval = url.searchParams.get('interval');
+  const reqPeriod = (url.searchParams.get('period') || '').toUpperCase();
 
   if (!/^[A-Z0-9.\-^=]{1,16}$/.test(symbol)) {
     return Response.json({ error: 'Invalid ticker symbol' }, { status: 400 });
@@ -41,7 +57,19 @@ export async function GET(request) {
 
   const cfg = TIMEFRAME_MAP[tf] || TIMEFRAME_MAP['1D'];
   let query;
-  if (cfg.years) {
+  let aggregate = cfg.aggregate || 0;
+
+  if (reqInterval && VALID_INTERVALS.has(reqInterval) && PERIOD_DAYS[reqPeriod]) {
+    aggregate = 0;
+    const period2 = Math.floor(Date.now() / 1000);
+    // Clamp intraday lookback to Yahoo Finance limits
+    let days = PERIOD_DAYS[reqPeriod];
+    if (reqInterval === '15m' || reqInterval === '5m') days = Math.min(days, 59);
+    else if (reqInterval === '1m') days = Math.min(days, 7);
+    else if (reqInterval === '60m') days = Math.min(days, 720);
+    const period1 = Math.floor(period2 - days * 86400);
+    query = `interval=${reqInterval}&period1=${period1}&period2=${period2}&includePrePost=false`;
+  } else if (cfg.years) {
     const period2 = Math.floor(Date.now() / 1000);
     const period1 = Math.floor(period2 - cfg.years * 365.25 * 86400);
     query = `interval=${cfg.interval}&period1=${period1}&period2=${period2}&includePrePost=false`;
@@ -81,8 +109,8 @@ export async function GET(request) {
       candles.push({ t: timestamps[i], o, h, l, c, v });
     }
 
-    if (cfg.aggregate) {
-      candles = aggregateCandles(candles, cfg.aggregate);
+    if (aggregate) {
+      candles = aggregateCandles(candles, aggregate);
     }
 
     return Response.json(
